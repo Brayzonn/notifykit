@@ -297,6 +297,82 @@ describe('BillingService', () => {
       );
     });
 
+    it.each([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE])(
+      'should pass the current Paystack subscription as replacesSubscriptionCode when %s',
+      async (status) => {
+        prisma.customer.findUnique.mockResolvedValue(
+          createMockCustomer({
+            plan: CustomerPlan.INDIE,
+            paymentProvider: PaymentProvider.PAYSTACK,
+            subscriptionStatus: status,
+            providerSubscriptionId: 'ps-sub-indie',
+          }),
+        );
+        paymentService.createCheckoutSession.mockResolvedValue(
+          'https://checkout.url',
+        );
+
+        await service.createUpgradeCheckout(
+          'user-123',
+          CustomerPlan.STARTUP,
+          'NGN',
+        );
+
+        expect(paymentService.createCheckoutSession).toHaveBeenCalledWith(
+          expect.objectContaining({
+            replacesSubscriptionCode: 'ps-sub-indie',
+          }),
+        );
+      },
+    );
+
+    it('should not pass replacesSubscriptionCode when the Paystack subscription is CANCELLED', async () => {
+      prisma.customer.findUnique.mockResolvedValue(
+        createMockCustomer({
+          plan: CustomerPlan.INDIE,
+          paymentProvider: PaymentProvider.PAYSTACK,
+          subscriptionStatus: SubscriptionStatus.CANCELLED,
+          subscriptionEndDate: new Date(Date.now() + 86_400_000),
+          providerSubscriptionId: 'ps-sub-indie',
+        }),
+      );
+      paymentService.createCheckoutSession.mockResolvedValue(
+        'https://checkout.url',
+      );
+
+      await service.createUpgradeCheckout(
+        'user-123',
+        CustomerPlan.STARTUP,
+        'NGN',
+      );
+
+      expect(paymentService.createCheckoutSession).toHaveBeenCalledWith(
+        expect.objectContaining({ replacesSubscriptionCode: null }),
+      );
+    });
+
+    it('should not pass replacesSubscriptionCode for a POLAR customer', async () => {
+      prisma.customer.findUnique.mockResolvedValue(
+        createMockCustomer({
+          plan: CustomerPlan.INDIE,
+          paymentProvider: PaymentProvider.POLAR,
+          subscriptionStatus: SubscriptionStatus.ACTIVE,
+          providerSubscriptionId: 'polar-sub-123',
+        }),
+      );
+      paymentService.createCheckoutSession.mockResolvedValue(null);
+
+      await service.createUpgradeCheckout(
+        'user-123',
+        CustomerPlan.STARTUP,
+        'USD',
+      );
+
+      expect(paymentService.createCheckoutSession).toHaveBeenCalledWith(
+        expect.objectContaining({ replacesSubscriptionCode: null }),
+      );
+    });
+
     it('should block NGN upgrade when an active Polar subscription exists', async () => {
       prisma.customer.findUnique.mockResolvedValue(
         createMockCustomer({

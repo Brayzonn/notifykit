@@ -37,6 +37,7 @@ interface PaystackWebhookEvent {
       customerId?: string;
       plan?: CustomerPlan;
       referrer?: string;
+      replacesSubscriptionCode?: string;
     };
     source?: {
       type?: string;
@@ -260,6 +261,11 @@ export class PaystackWebhookHandler {
       return;
     }
 
+    const replacedCode = data.metadata?.replacesSubscriptionCode;
+    if (replacedCode) {
+      await this.retireReplacedSubscription(customerId, replacedCode);
+    }
+
     await this.billingService.handleSubscriptionActivated(customerId, {
       providerSubscriptionId: null,
       providerCustomerId: customerCode,
@@ -277,6 +283,25 @@ export class PaystackWebhookHandler {
 
     this.logger.log(
       `Access provisioned for customer ${customerCode} via charge.success`,
+    );
+  }
+
+  private async retireReplacedSubscription(
+    customerId: string,
+    subscriptionCode: string,
+  ): Promise<void> {
+    await this.queueService.schedulePaystackSubscriptionCancel({
+      customerId,
+      subscriptionCode,
+    });
+
+    await this.prisma.customer.updateMany({
+      where: { id: customerId, providerSubscriptionId: subscriptionCode },
+      data: { providerSubscriptionId: null },
+    });
+
+    this.logger.log(
+      `Replaced Paystack subscription ${subscriptionCode} scheduled for cancellation for customer ${customerId}`,
     );
   }
 

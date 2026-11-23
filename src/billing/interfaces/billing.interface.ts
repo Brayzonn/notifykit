@@ -13,6 +13,7 @@ export interface CheckoutSessionRequest {
   currentPlan: CustomerPlan;
   currency: Currency;
   providerSubscriptionId?: string | null;
+  replacesSubscriptionCode?: string | null;
 }
 
 export interface SubscriptionActivatedEvent {

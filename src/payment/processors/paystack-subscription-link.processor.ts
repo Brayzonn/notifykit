@@ -4,8 +4,14 @@ import { Job } from 'bullmq';
 import { PrismaService } from '@/prisma/prisma.service';
 import { PaystackPaymentProvider } from '../providers/paystack-payment.provider';
 import { JOB_NAMES, QUEUE_NAMES } from '@/queues/queue.constants';
-import { PaystackSubscriptionLinkJobData } from '@/queues/queue.service';
+import {
+  PaymentTaskJobData,
+  PaystackSubscriptionCancelJobData,
+  PaystackSubscriptionLinkJobData,
+} from '@/queues/queue.service';
 import { getErrorMessage } from '@/common/utils/error.util';
+
+const CANCELLABLE_STATUSES = ['active', 'attention'];
 
 @Processor(QUEUE_NAMES.PAYMENT_TASKS)
 export class PaystackSubscriptionLinkProcessor extends WorkerHost {
@@ -18,10 +24,20 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<PaystackSubscriptionLinkJobData>) {
-    if (job.name !== JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION) return;
+  async process(job: Job<PaymentTaskJobData>) {
+    if (job.name === JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION) {
+      return this.linkSubscription(job.data as PaystackSubscriptionLinkJobData);
+    }
 
-    const { customerId, customerCode, customerNumericId, plan } = job.data;
+    if (job.name === JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION) {
+      return this.cancelReplacedSubscription(
+        job.data as PaystackSubscriptionCancelJobData,
+      );
+    }
+  }
+
+  private async linkSubscription(data: PaystackSubscriptionLinkJobData) {
+    const { customerId, customerCode, customerNumericId, plan } = data;
 
     try {
       const customer = await this.prisma.customer.findUnique({
@@ -73,6 +89,40 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
     } catch (err) {
       this.logger.error(
         `Subscription link job failed for ${customerId}: ${getErrorMessage(err)}`,
+      );
+      throw err;
+    }
+  }
+
+  private async cancelReplacedSubscription(
+    data: PaystackSubscriptionCancelJobData,
+  ) {
+    const { customerId, subscriptionCode } = data;
+
+    const sub =
+      await this.paystackProvider.getSubscriptionByCode(subscriptionCode);
+
+    if (!sub) {
+      throw new Error(
+        `Could not fetch replaced Paystack subscription ${subscriptionCode} for customer ${customerId}`,
+      );
+    }
+
+    if (!CANCELLABLE_STATUSES.includes(sub.status)) {
+      this.logger.log(
+        `Replaced Paystack subscription ${subscriptionCode} already ${sub.status}, nothing to cancel`,
+      );
+      return;
+    }
+
+    try {
+      await this.paystackProvider.cancelSubscription(subscriptionCode);
+      this.logger.log(
+        `Cancelled replaced Paystack subscription ${subscriptionCode} for customer ${customerId}`,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Failed to cancel replaced Paystack subscription ${subscriptionCode} for customer ${customerId}: ${getErrorMessage(err)}`,
       );
       throw err;
     }

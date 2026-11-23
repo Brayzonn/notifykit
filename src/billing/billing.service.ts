@@ -101,6 +101,10 @@ export class BillingService {
         customer.subscriptionStatus === SubscriptionStatus.ACTIVE
           ? customer.providerSubscriptionId
           : null,
+      replacesSubscriptionCode: this.getReplaceableSubscriptionCode(
+        customer,
+        currency,
+      ),
     });
 
     return {
@@ -367,6 +371,30 @@ export class BillingService {
     this.logger.warn(
       `Customer ${customer.email} downgraded to FREE due to expired subscription`,
     );
+  }
+
+  private getReplaceableSubscriptionCode(
+    customer: {
+      paymentProvider: PaymentProvider | null;
+      subscriptionStatus: SubscriptionStatus | null;
+      providerSubscriptionId: string | null;
+    },
+    currency: Currency,
+  ): string | null {
+    const isLiveSubscription =
+      customer.subscriptionStatus === SubscriptionStatus.ACTIVE ||
+      customer.subscriptionStatus === SubscriptionStatus.PAST_DUE;
+
+    if (
+      this.getProviderForCurrency(currency) === PaymentProvider.PAYSTACK &&
+      customer.paymentProvider === PaymentProvider.PAYSTACK &&
+      isLiveSubscription &&
+      customer.providerSubscriptionId
+    ) {
+      return customer.providerSubscriptionId;
+    }
+
+    return null;
   }
 
   private getProviderForCurrency(currency: Currency): PaymentProvider {

@@ -53,6 +53,9 @@ export class PaystackPaymentProvider implements PaymentProvider {
             metadata: {
               customerId: request.customerId,
               plan: request.plan,
+              ...(request.replacesSubscriptionCode && {
+                replacesSubscriptionCode: request.replacesSubscriptionCode,
+              }),
             },
           },
           {

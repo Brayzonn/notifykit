@@ -71,6 +71,9 @@ describe('PaystackWebhookHandler', () => {
     schedulePaystackSubscriptionLink: jest
       .fn()
       .mockResolvedValue({ id: 'fake-job' }),
+    schedulePaystackSubscriptionCancel: jest
+      .fn()
+      .mockResolvedValue({ id: 'fake-cancel-job' }),
   };
   const mockWebhookEventLog = {
     markProcessed: jest.fn().mockResolvedValue(true),
@@ -111,6 +114,9 @@ describe('PaystackWebhookHandler', () => {
     mockWebhookEventLog.markProcessed.mockResolvedValue(true);
     mockQueueService.schedulePaystackSubscriptionLink.mockResolvedValue({
       id: 'fake-job',
+    });
+    mockQueueService.schedulePaystackSubscriptionCancel.mockResolvedValue({
+      id: 'fake-cancel-job',
     });
   });
 
@@ -285,6 +291,123 @@ describe('PaystackWebhookHandler', () => {
         ),
       );
       expect(billingService.handleSubscriptionActivated).not.toHaveBeenCalled();
+    });
+    describe('when the checkout replaces an existing Paystack subscription', () => {
+      const upgradeData = {
+        ...baseData,
+        metadata: {
+          customerId: 'customer-123',
+          plan: CustomerPlan.STARTUP,
+          replacesSubscriptionCode: 'SUB_indie_old',
+        },
+        plan: { plan_code: STARTUP_PLAN_CODE, name: 'Startup' },
+      };
+
+      beforeEach(() => {
+        prisma.customer.findUnique.mockResolvedValue(
+          createMockCustomer({
+            id: 'customer-123',
+            subscriptionStatus: SubscriptionStatus.ACTIVE,
+            plan: CustomerPlan.INDIE,
+            providerSubscriptionId: 'SUB_indie_old',
+          }),
+        );
+        prisma.customer.updateMany.mockResolvedValue({ count: 1 });
+      });
+
+      it('should schedule cancellation of the replaced subscription and unlink it only if still stored', async () => {
+        const { payload, signature } = sign(
+          makeEvent('charge.success', upgradeData),
+        );
+
+        await handler.handle(payload, signature);
+
+        expect(
+          mockQueueService.schedulePaystackSubscriptionCancel,
+        ).toHaveBeenCalledWith({
+          customerId: 'customer-123',
+          subscriptionCode: 'SUB_indie_old',
+        });
+        expect(prisma.customer.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: 'customer-123',
+            providerSubscriptionId: 'SUB_indie_old',
+          },
+          data: { providerSubscriptionId: null },
+        });
+        expect(billingService.handleSubscriptionActivated).toHaveBeenCalledWith(
+          'customer-123',
+          expect.objectContaining({ plan: CustomerPlan.STARTUP }),
+        );
+        expect(
+          mockQueueService.schedulePaystackSubscriptionLink,
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({ plan: CustomerPlan.STARTUP }),
+        );
+      });
+
+      it('should unlink the replaced code before activating and linking the new subscription', async () => {
+        const order: string[] = [];
+        const record = (step: string) => () => {
+          order.push(step);
+          return Promise.resolve();
+        };
+        mockQueueService.schedulePaystackSubscriptionCancel.mockImplementation(
+          record('cancel'),
+        );
+        prisma.customer.updateMany.mockImplementation(record('unlink'));
+        billingService.handleSubscriptionActivated.mockImplementation(
+          record('activate'),
+        );
+        mockQueueService.schedulePaystackSubscriptionLink.mockImplementation(
+          record('link'),
+        );
+
+        const { payload, signature } = sign(
+          makeEvent('charge.success', upgradeData),
+        );
+
+        await handler.handle(payload, signature);
+
+        expect(order).toEqual(['cancel', 'unlink', 'activate', 'link']);
+      });
+
+      it('should not activate and should release the dedup record when scheduling the cancel fails', async () => {
+        mockQueueService.schedulePaystackSubscriptionCancel.mockRejectedValue(
+          new Error('redis down'),
+        );
+
+        const { payload, signature } = sign(
+          makeEvent('charge.success', upgradeData),
+        );
+
+        await expect(handler.handle(payload, signature)).rejects.toThrow(
+          'redis down',
+        );
+        expect(
+          billingService.handleSubscriptionActivated,
+        ).not.toHaveBeenCalled();
+        expect(mockWebhookEventLog.unmarkProcessed).toHaveBeenCalled();
+      });
+
+      it('should not schedule any cancellation when no replaced code is in metadata', async () => {
+        const { payload, signature } = sign(
+          makeEvent('charge.success', {
+            ...upgradeData,
+            metadata: {
+              customerId: 'customer-123',
+              plan: CustomerPlan.STARTUP,
+            },
+          }),
+        );
+
+        await handler.handle(payload, signature);
+
+        expect(
+          mockQueueService.schedulePaystackSubscriptionCancel,
+        ).not.toHaveBeenCalled();
+        expect(prisma.customer.updateMany).not.toHaveBeenCalled();
+      });
     });
   });
 
