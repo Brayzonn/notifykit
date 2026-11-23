@@ -130,17 +130,41 @@ export class BillingService {
       throw new BadRequestException('No active subscription to cancel');
     }
 
-    if (!customer.providerSubscriptionId) {
-      throw new BadRequestException('No subscription found');
+    if (customer.subscriptionStatus === SubscriptionStatus.CANCELLED) {
+      throw new BadRequestException('Subscription is already cancelled');
     }
 
     if (!customer.paymentProvider) {
       throw new BadRequestException('No payment provider found');
     }
 
-    await this.paymentService.cancelSubscription(
-      customer.providerSubscriptionId,
-    );
+    const liveCodes = customer.providerCustomerId
+      ? await this.paymentService.findLiveSubscriptionCodes(
+          customer.paymentProvider,
+          customer.providerCustomerId,
+        )
+      : null;
+
+    if (liveCodes === null) {
+      if (!customer.providerSubscriptionId) {
+        throw new BadRequestException('No subscription found');
+      }
+      await this.paymentService.cancelSubscription(
+        customer.providerSubscriptionId,
+      );
+    } else {
+      for (const code of liveCodes) {
+        await this.paymentService.cancelProviderSubscription(
+          customer.paymentProvider,
+          code,
+        );
+      }
+      if (liveCodes.length === 0) {
+        this.logger.warn(
+          `No live ${customer.paymentProvider} subscription found for customer ${customer.id}; marking cancelled locally`,
+        );
+      }
+    }
 
     const updatedCustomer = await this.prisma.customer.update({
       where: { id: customer.id },
@@ -149,7 +173,8 @@ export class BillingService {
         previousPlan: customer.plan,
         downgradedAt: new Date(),
         nextBillingDate: null,
-        subscriptionEndDate: customer.nextBillingDate,
+        subscriptionEndDate:
+          customer.nextBillingDate ?? customer.subscriptionEndDate,
       },
     });
 

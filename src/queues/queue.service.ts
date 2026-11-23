@@ -37,6 +37,7 @@ export interface PaystackSubscriptionLinkJobData {
   customerCode: string;
   customerNumericId?: number;
   plan: 'INDIE' | 'STARTUP';
+  chargeReference?: string;
 }
 
 export interface PaystackSubscriptionCancelJobData {
@@ -108,9 +109,9 @@ export class QueueService {
         JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION,
         data,
         {
-          jobId: `link-${data.customerId}`,
+          jobId: this.buildLinkJobId(data),
           delay: delayMs,
-          attempts: 3,
+          attempts: 5,
           backoff: { type: 'exponential', delay: 30_000 },
         },
       );
@@ -124,6 +125,13 @@ export class QueueService {
       );
       throw error;
     }
+  }
+
+  private buildLinkJobId(data: PaystackSubscriptionLinkJobData): string {
+    const suffix = data.chargeReference
+      ? `-${data.chargeReference.replace(/:/g, '-')}`
+      : '';
+    return `link-${data.customerId}${suffix}`;
   }
 
   async schedulePaystackSubscriptionCancel(

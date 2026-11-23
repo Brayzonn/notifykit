@@ -25,6 +25,19 @@ describe('QueueService payment tasks', () => {
     expect(name).toBe(JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION);
     expect(opts.jobId).toBe('link-6f1c2a9e-1b2c-4d3e-8f90-123456789abc');
     expect(opts.jobId).not.toContain(':');
+    expect(opts.attempts).toBe(5);
+  });
+
+  it('should make the link job id unique per charge so a later activation is not dropped as a duplicate', async () => {
+    await service.schedulePaystackSubscriptionLink({
+      customerId: 'customer-123',
+      customerCode: 'CUS_abc',
+      plan: 'STARTUP',
+      chargeReference: 'ref:abc123',
+    });
+
+    const [, , opts] = paymentQueue.add.mock.calls[0];
+    expect(opts.jobId).toBe('link-customer-123-ref-abc123');
   });
 
   it('should schedule the cancel job with a custom id BullMQ accepts and retries', async () => {

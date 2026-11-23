@@ -22,6 +22,8 @@ import { PLAN_LIMITS } from '@/common/constants/plans.constants';
 type MockedPaymentService = {
   createCheckoutSession: jest.Mock;
   cancelSubscription: jest.Mock;
+  findLiveSubscriptionCodes: jest.Mock;
+  cancelProviderSubscription: jest.Mock;
   getInvoices: jest.Mock;
   getSubscriptionStatus: jest.Mock;
 };
@@ -41,6 +43,8 @@ describe('BillingService', () => {
   const mockPaymentService: MockedPaymentService = {
     createCheckoutSession: jest.fn(),
     cancelSubscription: jest.fn(),
+    findLiveSubscriptionCodes: jest.fn(),
+    cancelProviderSubscription: jest.fn(),
     getInvoices: jest.fn(),
     getSubscriptionStatus: jest.fn(),
   };
@@ -425,13 +429,16 @@ describe('BillingService', () => {
       );
     });
 
-    it('should throw BadRequestException when no providerSubscriptionId', async () => {
+    it('should throw BadRequestException when no providerSubscriptionId and the provider cannot list subscriptions', async () => {
       prisma.customer.findUnique.mockResolvedValue(
         createMockCustomer({
           plan: CustomerPlan.INDIE,
+          paymentProvider: PaymentProvider.POLAR,
+          providerCustomerId: 'polar-cus-1',
           providerSubscriptionId: null,
         }),
       );
+      paymentService.findLiveSubscriptionCodes.mockResolvedValue(null);
 
       await expect(service.cancelSubscription('user-123')).rejects.toThrow(
         'No subscription found',
@@ -486,6 +493,148 @@ describe('BillingService', () => {
         message: 'Subscription cancelled successfully',
         effectiveUntil: nextBillingDate,
       });
+    });
+  });
+
+  describe('cancelSubscription (Paystack live subscription lookup)', () => {
+    const nextBillingDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const paystackCustomer = createMockCustomer({
+      plan: CustomerPlan.STARTUP,
+      paymentProvider: PaymentProvider.PAYSTACK,
+      providerCustomerId: 'CUS_abc',
+      providerSubscriptionId: 'SUB_stale',
+      subscriptionStatus: SubscriptionStatus.ACTIVE,
+      nextBillingDate,
+    });
+
+    beforeEach(() => {
+      prisma.customer.findUnique.mockResolvedValue(paystackCustomer);
+      prisma.customer.update.mockResolvedValue({
+        ...paystackCustomer,
+        subscriptionStatus: SubscriptionStatus.CANCELLED,
+        subscriptionEndDate: nextBillingDate,
+      });
+    });
+
+    it('should reject a second cancel without touching the provider or the end date', async () => {
+      prisma.customer.findUnique.mockResolvedValue({
+        ...paystackCustomer,
+        subscriptionStatus: SubscriptionStatus.CANCELLED,
+        nextBillingDate: null,
+        subscriptionEndDate: nextBillingDate,
+      });
+
+      await expect(service.cancelSubscription('user-123')).rejects.toThrow(
+        'Subscription is already cancelled',
+      );
+      expect(paymentService.findLiveSubscriptionCodes).not.toHaveBeenCalled();
+      expect(prisma.customer.update).not.toHaveBeenCalled();
+    });
+
+    it('should keep the existing end date when nextBillingDate was never set', async () => {
+      prisma.customer.findUnique.mockResolvedValue({
+        ...paystackCustomer,
+        nextBillingDate: null,
+        subscriptionEndDate: nextBillingDate,
+      });
+      paymentService.findLiveSubscriptionCodes.mockResolvedValue(['SUB_a']);
+
+      await service.cancelSubscription('user-123');
+
+      expect(prisma.customer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subscriptionEndDate: nextBillingDate,
+          }),
+        }),
+      );
+    });
+
+    it('should disable every live subscription Paystack reports, not the stored code', async () => {
+      paymentService.findLiveSubscriptionCodes.mockResolvedValue([
+        'SUB_live_startup',
+        'SUB_orphan_indie',
+      ]);
+
+      await service.cancelSubscription('user-123');
+
+      expect(paymentService.findLiveSubscriptionCodes).toHaveBeenCalledWith(
+        PaymentProvider.PAYSTACK,
+        'CUS_abc',
+      );
+      expect(paymentService.cancelProviderSubscription).toHaveBeenCalledTimes(
+        2,
+      );
+      expect(paymentService.cancelProviderSubscription).toHaveBeenCalledWith(
+        PaymentProvider.PAYSTACK,
+        'SUB_live_startup',
+      );
+      expect(paymentService.cancelProviderSubscription).toHaveBeenCalledWith(
+        PaymentProvider.PAYSTACK,
+        'SUB_orphan_indie',
+      );
+      expect(paymentService.cancelSubscription).not.toHaveBeenCalled();
+      expect(prisma.customer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            subscriptionStatus: SubscriptionStatus.CANCELLED,
+          }),
+        }),
+      );
+    });
+
+    it('should cancel even when no subscription code was ever stored', async () => {
+      prisma.customer.findUnique.mockResolvedValue({
+        ...paystackCustomer,
+        providerSubscriptionId: null,
+      });
+      paymentService.findLiveSubscriptionCodes.mockResolvedValue([
+        'SUB_live_startup',
+      ]);
+
+      await service.cancelSubscription('user-123');
+
+      expect(paymentService.cancelProviderSubscription).toHaveBeenCalledWith(
+        PaymentProvider.PAYSTACK,
+        'SUB_live_startup',
+      );
+    });
+
+    it('should mark cancelled locally when Paystack reports no live subscription', async () => {
+      paymentService.findLiveSubscriptionCodes.mockResolvedValue([]);
+
+      const result = await service.cancelSubscription('user-123');
+
+      expect(paymentService.cancelProviderSubscription).not.toHaveBeenCalled();
+      expect(paymentService.cancelSubscription).not.toHaveBeenCalled();
+      expect(prisma.customer.update).toHaveBeenCalled();
+      expect(result.effectiveUntil).toEqual(nextBillingDate);
+    });
+
+    it('should not mark cancelled when the Paystack lookup fails', async () => {
+      paymentService.findLiveSubscriptionCodes.mockRejectedValue(
+        new Error('Failed to look up subscriptions with payment provider'),
+      );
+
+      await expect(service.cancelSubscription('user-123')).rejects.toThrow(
+        'Failed to look up subscriptions with payment provider',
+      );
+      expect(prisma.customer.update).not.toHaveBeenCalled();
+    });
+
+    it('should not mark cancelled when disabling one of the subscriptions fails', async () => {
+      paymentService.findLiveSubscriptionCodes.mockResolvedValue([
+        'SUB_a',
+        'SUB_b',
+      ]);
+      paymentService.cancelProviderSubscription
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('Failed to cancel subscription'));
+
+      await expect(service.cancelSubscription('user-123')).rejects.toThrow(
+        'Failed to cancel subscription',
+      );
+      expect(prisma.customer.update).not.toHaveBeenCalled();
     });
   });
 

@@ -101,6 +101,7 @@ describe('PaystackSubscriptionLinkProcessor', () => {
       prisma.customer.findUnique.mockResolvedValue({
         id: 'customer-123',
         email: 'c@example.com',
+        plan: 'STARTUP',
         providerSubscriptionId: null,
       });
       const next = new Date('2026-12-23');
@@ -130,6 +131,72 @@ describe('PaystackSubscriptionLinkProcessor', () => {
           usageResetAt: next,
         },
       });
+    });
+  });
+
+  describe('link-paystack-subscription reconciliation', () => {
+    const job = makeJob(JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION, {
+      customerId: 'customer-123',
+      customerCode: 'CUS_abc',
+      customerNumericId: 42,
+      plan: 'STARTUP',
+    });
+
+    it('should replace a stale stored code with the live subscription', async () => {
+      prisma.customer.findUnique.mockResolvedValue({
+        id: 'customer-123',
+        email: 'c@example.com',
+        plan: 'STARTUP',
+        providerSubscriptionId: 'SUB_old_cancelled',
+      });
+      mockPaystackProvider.findActiveSubscriptionByCustomer.mockResolvedValue({
+        subscriptionCode: 'SUB_new',
+        nextBillingDate: null,
+      });
+
+      await processor.process(job);
+
+      expect(prisma.customer.update).toHaveBeenCalledWith({
+        where: { id: 'customer-123' },
+        data: {
+          providerSubscriptionId: 'SUB_new',
+          nextBillingDate: null,
+          subscriptionEndDate: null,
+        },
+      });
+    });
+
+    it('should throw so BullMQ retries when Paystack has no active subscription yet', async () => {
+      prisma.customer.findUnique.mockResolvedValue({
+        id: 'customer-123',
+        email: 'c@example.com',
+        plan: 'STARTUP',
+        providerSubscriptionId: null,
+      });
+      mockPaystackProvider.findActiveSubscriptionByCustomer.mockResolvedValue(
+        null,
+      );
+
+      await expect(processor.process(job)).rejects.toThrow(
+        'No active Paystack subscription found for customer CUS_abc on plan STARTUP',
+      );
+      expect(prisma.customer.update).not.toHaveBeenCalled();
+    });
+
+    it('should skip when the customer is no longer on the plan being linked', async () => {
+      prisma.customer.findUnique.mockResolvedValue({
+        id: 'customer-123',
+        email: 'c@example.com',
+        plan: 'FREE',
+        providerSubscriptionId: null,
+      });
+
+      await processor.process(job);
+
+      expect(
+        mockPaystackProvider.findActiveSubscriptionByCustomer,
+      ).not.toHaveBeenCalled();
+      expect(prisma.customer.update).not.toHaveBeenCalled();
     });
   });
 

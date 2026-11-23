@@ -14,6 +14,8 @@ import {
 import { CheckoutSessionRequest } from '@/billing/interfaces/billing.interface';
 import { getAxiosErrorData, getErrorMessage } from '@/common/utils/error.util';
 
+export const PAYSTACK_LIVE_SUBSCRIPTION_STATUSES = ['active', 'attention'];
+
 @Injectable()
 export class PaystackPaymentProvider implements PaymentProvider {
   private readonly logger = new Logger(PaystackPaymentProvider.name);
@@ -326,6 +328,54 @@ export class PaystackPaymentProvider implements PaymentProvider {
         }`,
       );
       return null;
+    }
+  }
+
+  async findLiveSubscriptionCodes(customerCode: string): Promise<string[]> {
+    if (!this.secretKey) {
+      throw new InternalServerErrorException('Paystack not configured');
+    }
+
+    const planCodes = [
+      this.configService.get<string>('PAYSTACK_INDIE_PLAN_ID'),
+      this.configService.get<string>('PAYSTACK_STARTUP_PLAN_ID'),
+    ].filter((code): code is string => !!code);
+    const headers = { Authorization: `Bearer ${this.secretKey}` };
+
+    try {
+      const customerResponse = await firstValueFrom(
+        this.httpService.get(`${this.paystackUrl}/customer/${customerCode}`, {
+          headers,
+        }),
+      );
+      const numericId = customerResponse.data?.data?.id;
+      if (!numericId) {
+        throw new Error(`Paystack customer ${customerCode} has no id`);
+      }
+
+      const response = await firstValueFrom(
+        this.httpService.get(
+          `${this.paystackUrl}/subscription?customer=${numericId}&perPage=100`,
+          { headers },
+        ),
+      );
+      const subs: any[] = response.data?.data ?? [];
+
+      return subs
+        .filter(
+          (s) =>
+            PAYSTACK_LIVE_SUBSCRIPTION_STATUSES.includes(s.status) &&
+            planCodes.includes(s.plan?.plan_code),
+        )
+        .map((s) => s.subscription_code as string);
+    } catch (error) {
+      this.logger.error(
+        `Failed to list live Paystack subscriptions for ${customerCode}`,
+        getAxiosErrorData(error) ?? getErrorMessage(error),
+      );
+      throw new InternalServerErrorException(
+        'Failed to look up subscriptions with payment provider',
+      );
     }
   }
 

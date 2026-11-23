@@ -17,6 +17,8 @@ export interface PaymentProvider {
 
   getInvoices(providerCustomerId: string): Promise<any[]>;
 
+  findLiveSubscriptionCodes?(providerCustomerId: string): Promise<string[]>;
+
   getSubscriptionStatus(
     subscriptionId: string,
   ): Promise<ProviderSubscriptionStatus | null>;

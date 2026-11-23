@@ -197,6 +197,7 @@ describe('PaystackWebhookHandler', () => {
         customerCode: 'CUS_abc123',
         customerNumericId: 42,
         plan: CustomerPlan.INDIE,
+        chargeReference: 'ref_123',
       });
       expect(billingService.handleRenewalCharge).not.toHaveBeenCalled();
     });
@@ -523,6 +524,62 @@ describe('PaystackWebhookHandler', () => {
       );
 
       const loggerSpy = jest.spyOn(handler['logger'], 'warn');
+      await handler.handle(payload, signature);
+
+      expect(loggerSpy).toHaveBeenCalledWith(
+        'Customer not found for customer code CUS_abc123',
+      );
+      expect(prisma.customer.update).not.toHaveBeenCalled();
+    });
+
+    it('should fall back to email and store the customer code when charge.success has not linked it yet', async () => {
+      const unlinked = createMockCustomer({
+        email: 'customer@example.com',
+        providerCustomerId: null,
+        providerSubscriptionId: null,
+      });
+      prisma.customer.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(unlinked);
+
+      const { payload, signature } = sign(
+        makeEvent('subscription.create', {
+          ...baseData,
+          customer: { ...baseData.customer, email: 'Customer@Example.com' },
+        }),
+      );
+
+      await handler.handle(payload, signature);
+
+      expect(prisma.customer.findUnique).toHaveBeenNthCalledWith(2, {
+        where: { email: 'customer@example.com' },
+      });
+      expect(prisma.customer.update).toHaveBeenCalledWith({
+        where: { id: unlinked.id },
+        data: {
+          providerSubscriptionId: 'SUB_abc123',
+          nextBillingDate: new Date('2026-03-23T00:00:00.000Z'),
+          subscriptionEndDate: new Date('2026-03-23T00:00:00.000Z'),
+          providerCustomerId: 'CUS_abc123',
+        },
+      });
+    });
+
+    it('should not use the email match when that customer is already linked to another provider customer', async () => {
+      prisma.customer.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(
+          createMockCustomer({
+            email: 'customer@example.com',
+            providerCustomerId: 'polar-cus-999',
+          }),
+        );
+
+      const loggerSpy = jest.spyOn(handler['logger'], 'warn');
+      const { payload, signature } = sign(
+        makeEvent('subscription.create', baseData),
+      );
+
       await handler.handle(payload, signature);
 
       expect(loggerSpy).toHaveBeenCalledWith(

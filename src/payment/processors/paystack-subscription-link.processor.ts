@@ -2,7 +2,10 @@ import { Logger } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { PrismaService } from '@/prisma/prisma.service';
-import { PaystackPaymentProvider } from '../providers/paystack-payment.provider';
+import {
+  PAYSTACK_LIVE_SUBSCRIPTION_STATUSES,
+  PaystackPaymentProvider,
+} from '../providers/paystack-payment.provider';
 import { JOB_NAMES, QUEUE_NAMES } from '@/queues/queue.constants';
 import {
   PaymentTaskJobData,
@@ -10,8 +13,6 @@ import {
   PaystackSubscriptionLinkJobData,
 } from '@/queues/queue.service';
 import { getErrorMessage } from '@/common/utils/error.util';
-
-const CANCELLABLE_STATUSES = ['active', 'attention'];
 
 @Processor(QUEUE_NAMES.PAYMENT_TASKS)
 export class PaystackSubscriptionLinkProcessor extends WorkerHost {
@@ -45,6 +46,7 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
         select: {
           id: true,
           email: true,
+          plan: true,
           providerSubscriptionId: true,
         },
       });
@@ -54,9 +56,9 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
         return;
       }
 
-      if (customer.providerSubscriptionId) {
-        this.logger.log(
-          `Customer ${customer.email} already linked to subscription ${customer.providerSubscriptionId}`,
+      if (customer.plan !== plan) {
+        this.logger.warn(
+          `Customer ${customer.email} is now on ${customer.plan}, skipping link for ${plan}`,
         );
         return;
       }
@@ -67,10 +69,18 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
       );
 
       if (!sub) {
-        this.logger.error(
+        throw new Error(
           `No active Paystack subscription found for customer ${customerCode} on plan ${plan}`,
         );
-        return;
+      }
+
+      if (
+        customer.providerSubscriptionId &&
+        customer.providerSubscriptionId !== sub.subscriptionCode
+      ) {
+        this.logger.warn(
+          `Replacing stale subscription ${customer.providerSubscriptionId} with ${sub.subscriptionCode} for customer ${customer.email}`,
+        );
       }
 
       await this.prisma.customer.update({
@@ -108,7 +118,7 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
       );
     }
 
-    if (!CANCELLABLE_STATUSES.includes(sub.status)) {
+    if (!PAYSTACK_LIVE_SUBSCRIPTION_STATUSES.includes(sub.status)) {
       this.logger.log(
         `Replaced Paystack subscription ${subscriptionCode} already ${sub.status}, nothing to cancel`,
       );

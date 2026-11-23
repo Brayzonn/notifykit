@@ -279,6 +279,7 @@ export class PaystackWebhookHandler {
       customerCode,
       customerNumericId,
       plan: plan as 'INDIE' | 'STARTUP',
+      chargeReference: data.reference,
     });
 
     this.logger.log(
@@ -321,9 +322,10 @@ export class PaystackWebhookHandler {
       return;
     }
 
-    const customer = await this.prisma.customer.findUnique({
-      where: { providerCustomerId: customerCode },
-    });
+    const customer = await this.findCustomerForSubscriptionCreate(
+      customerCode,
+      data.customer?.email,
+    );
 
     if (!customer) {
       this.logger.warn(`Customer not found for customer code ${customerCode}`);
@@ -348,12 +350,35 @@ export class PaystackWebhookHandler {
         providerSubscriptionId: subscriptionCode,
         nextBillingDate: new Date(data.next_payment_date),
         subscriptionEndDate: new Date(data.next_payment_date),
+        ...(!customer.providerCustomerId && {
+          providerCustomerId: customerCode,
+        }),
       },
     });
 
     this.logger.log(
       `Subscription code and billing date linked for customer ${customer.email}`,
     );
+  }
+
+  private async findCustomerForSubscriptionCreate(
+    customerCode: string,
+    email: string | undefined,
+  ) {
+    const byCode = await this.prisma.customer.findUnique({
+      where: { providerCustomerId: customerCode },
+    });
+    if (byCode || !email) return byCode;
+
+    const byEmail = await this.prisma.customer.findUnique({
+      where: { email: email.toLowerCase() },
+    });
+    if (!byEmail || byEmail.providerCustomerId) return null;
+
+    this.logger.log(
+      `subscription.create matched customer ${byEmail.email} by email before charge.success`,
+    );
+    return byEmail;
   }
 
   private async handleSubscriptionDisable(data: PaystackWebhookEvent['data']) {

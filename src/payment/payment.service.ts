@@ -38,6 +38,23 @@ export class PaymentService {
     return provider.cancelSubscription(subscriptionId);
   }
 
+  async findLiveSubscriptionCodes(
+    paymentProvider: PaymentProvider,
+    providerCustomerId: string,
+  ): Promise<string[] | null> {
+    const provider = this.providerFactory.getProvider(paymentProvider);
+    if (!provider.findLiveSubscriptionCodes) return null;
+    return provider.findLiveSubscriptionCodes(providerCustomerId);
+  }
+
+  async cancelProviderSubscription(
+    paymentProvider: PaymentProvider,
+    subscriptionId: string,
+  ): Promise<void> {
+    const provider = this.providerFactory.getProvider(paymentProvider);
+    return provider.cancelSubscription(subscriptionId);
+  }
+
   async getPaymentMethods(userId: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { userId },
