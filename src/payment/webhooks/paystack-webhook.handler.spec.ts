@@ -27,6 +27,7 @@ type MockedBillingService = {
   handleSubscriptionActivated: jest.Mock;
   handleSubscriptionCancelled: jest.Mock;
   handleRenewalCharge: jest.Mock;
+  markPastDue: jest.Mock;
 };
 
 const PAYSTACK_SECRET = 'test-paystack-secret';
@@ -57,6 +58,7 @@ describe('PaystackWebhookHandler', () => {
     handleSubscriptionActivated: jest.fn(),
     handleSubscriptionCancelled: jest.fn(),
     handleRenewalCharge: jest.fn(),
+    markPastDue: jest.fn(),
   };
 
   const mockPrismaService = createMockPrismaService();
@@ -658,10 +660,7 @@ describe('PaystackWebhookHandler', () => {
 
       await handler.handle(payload, signature);
 
-      expect(prisma.customer.update).toHaveBeenCalledWith({
-        where: { id: mockCustomer.id },
-        data: { subscriptionStatus: SubscriptionStatus.PAST_DUE },
-      });
+      expect(billingService.markPastDue).toHaveBeenCalledWith(mockCustomer.id);
     });
 
     it('should send a payment failed email', async () => {

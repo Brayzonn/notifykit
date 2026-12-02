@@ -2,11 +2,7 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { validateEvent } from '@polar-sh/sdk/webhooks';
 import { BillingService } from '@/billing/billing.service';
-import {
-  CustomerPlan,
-  PaymentProvider,
-  SubscriptionStatus,
-} from '@/generated/prisma/client';
+import { CustomerPlan, PaymentProvider } from '@/generated/prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { PaymentWebhookEventService } from '../payment-webhook-event.service';
 import { getErrorMessage } from '@/common/utils/error.util';
@@ -193,10 +189,7 @@ export class PolarWebhookHandler {
       return;
     }
 
-    await this.prisma.customer.update({
-      where: { id: customer.id },
-      data: { subscriptionStatus: SubscriptionStatus.PAST_DUE },
-    });
+    await this.billingService.markPastDue(customer.id);
 
     this.logger.warn(`Polar subscription past_due: customer ${customer.email}`);
   }

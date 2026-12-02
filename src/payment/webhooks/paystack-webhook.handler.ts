@@ -412,12 +412,7 @@ export class PaystackWebhookHandler {
       return;
     }
 
-    await this.prisma.customer.update({
-      where: { id: customer.id },
-      data: {
-        subscriptionStatus: SubscriptionStatus.PAST_DUE,
-      },
-    });
+    await this.billingService.markPastDue(customer.id);
 
     this.logger.warn(
       `Payment failed for customer ${customer.email}. Subscription ${subscriptionCode} marked as PAST_DUE`,

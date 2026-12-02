@@ -26,6 +26,8 @@ import { getErrorMessage } from '@/common/utils/error.util';
 import { addMonths } from '@/common/utils/date.util';
 import { EmailService } from '@/platform-email/email.service';
 
+const PROVIDER_PAST_DUE_STATUSES = ['past_due', 'attention'];
+
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
@@ -266,6 +268,7 @@ export class BillingService {
         }),
         nextBillingDate: subscriptionData.nextBillingDate,
         lastPaymentDate: now,
+        pastDueSince: null,
       },
     });
 
@@ -299,6 +302,7 @@ export class BillingService {
         usageResetAt: effectiveNext,
         billingCycleStartAt: now,
         usageCount: 0,
+        pastDueSince: null,
       },
     });
 
@@ -323,6 +327,10 @@ export class BillingService {
       );
 
       if (!sub) return { action: 'UNKNOWN' };
+
+      if (PROVIDER_PAST_DUE_STATUSES.includes(sub.status)) {
+        return { action: 'PAST_DUE' };
+      }
 
       if (!sub.isActive) return { action: 'LAPSED' };
 
@@ -365,6 +373,21 @@ export class BillingService {
     this.logger.log(`Subscription ${subscriptionId} marked as cancelled`);
   }
 
+  async markPastDue(customerId: string, apiKeyHash?: string): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.customer.update({
+        where: { id: customerId },
+        data: { subscriptionStatus: SubscriptionStatus.PAST_DUE },
+      }),
+      this.prisma.customer.updateMany({
+        where: { id: customerId, pastDueSince: null },
+        data: { pastDueSince: new Date() },
+      }),
+    ]);
+
+    await this.invalidateApiKeyCache(apiKeyHash);
+  }
+
   async handleSubscriptionExpired(subscriptionId: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { providerSubscriptionId: subscriptionId },
@@ -390,6 +413,7 @@ export class BillingService {
         previousPlan: customer.plan,
         downgradedAt: now,
         subscriptionStatus: SubscriptionStatus.EXPIRED,
+        pastDueSince: null,
       },
     });
 
@@ -472,6 +496,7 @@ export class BillingService {
         previousPlan: originalPlan,
         downgradedAt: now,
         subscriptionStatus: SubscriptionStatus.EXPIRED,
+        pastDueSince: null,
       },
     });
 

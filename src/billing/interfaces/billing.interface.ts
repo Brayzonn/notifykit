@@ -61,5 +61,6 @@ export interface Invoice {
 export type ProviderCycleResolution =
   | { action: 'RENEWED'; periodEnd: Date }
   | { action: 'ACTIVE' }
+  | { action: 'PAST_DUE' }
   | { action: 'LAPSED' }
   | { action: 'UNKNOWN' };

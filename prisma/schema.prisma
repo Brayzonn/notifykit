@@ -145,6 +145,7 @@ model Customer {
   subscriptionEndDate    DateTime?           @map("subscription_end_date")
   lastPaymentDate        DateTime?           @map("last_payment_date")
   nextBillingDate        DateTime?           @map("next_billing_date")
+  pastDueSince           DateTime?           @map("past_due_since")
   paymentMetadata        Json?               @map("payment_metadata")
 
   previousPlan CustomerPlan? @map("previous_plan")

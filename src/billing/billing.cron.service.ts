@@ -24,7 +24,7 @@ export class BillingCronService {
     const stale = await this.prisma.customer.findMany({
       where: {
         subscriptionStatus: SubscriptionStatus.PAST_DUE,
-        lastPaymentDate: { lt: cutoff },
+        pastDueSince: { lt: cutoff },
       },
       select: { id: true, email: true },
     });
@@ -131,6 +131,14 @@ export class BillingCronService {
           );
           this.logger.log(
             `Reconcile: advanced billing window for ${customer.email} to ${cycle.periodEnd.toISOString()}`,
+          );
+          continue;
+        }
+
+        if (cycle.action === 'PAST_DUE') {
+          await this.billingService.markPastDue(customer.id);
+          this.logger.warn(
+            `Reconcile: marked ${customer.email} PAST_DUE (provider reports failed payment)`,
           );
           continue;
         }

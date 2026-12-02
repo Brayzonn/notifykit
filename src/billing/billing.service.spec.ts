@@ -947,7 +947,39 @@ describe('BillingService', () => {
     });
   });
 
+  describe('markPastDue', () => {
+    it('sets PAST_DUE and only stamps pastDueSince when it is not already set', async () => {
+      await service.markPastDue('customer-1', 'hash_abc');
+
+      expect(prisma.customer.update).toHaveBeenCalledWith({
+        where: { id: 'customer-1' },
+        data: { subscriptionStatus: SubscriptionStatus.PAST_DUE },
+      });
+      expect(prisma.customer.updateMany).toHaveBeenCalledWith({
+        where: { id: 'customer-1', pastDueSince: null },
+        data: { pastDueSince: expect.any(Date) },
+      });
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(redis.del).toHaveBeenCalledWith('apikey:hash_abc');
+    });
+  });
+
   describe('resolveProviderCycle', () => {
+    it.each(['past_due', 'attention'])(
+      'returns PAST_DUE when the provider status is %s',
+      async (status) => {
+        paymentService.getSubscriptionStatus.mockResolvedValue({
+          status,
+          isActive: false,
+          currentPeriodEnd: null,
+        });
+
+        const result = await service.resolveProviderCycle('sub_1', 'PAYSTACK');
+
+        expect(result).toEqual({ action: 'PAST_DUE' });
+      },
+    );
+
     it('returns RENEWED when active with a future period end', async () => {
       const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
       paymentService.getSubscriptionStatus.mockResolvedValue({
