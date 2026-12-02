@@ -1,4 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
+import { EmailService } from '@/platform-email/email.service';
 import { Job } from 'bullmq';
 import { PaystackSubscriptionLinkProcessor } from './paystack-subscription-link.processor';
 import { PrismaService } from '@/prisma/prisma.service';
@@ -21,12 +23,17 @@ describe('PaystackSubscriptionLinkProcessor', () => {
     cancelSubscription: jest.fn(),
   };
 
+  const mockEmailService = { sendPaystackCancelFailedAlert: jest.fn() };
+  const mockConfigService = { get: jest.fn() };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PaystackSubscriptionLinkProcessor,
         { provide: PrismaService, useValue: createMockPrismaService() },
         { provide: PaystackPaymentProvider, useValue: mockPaystackProvider },
+        { provide: EmailService, useValue: mockEmailService },
+        { provide: ConfigService, useValue: mockConfigService },
       ],
     }).compile();
 
@@ -35,6 +42,97 @@ describe('PaystackSubscriptionLinkProcessor', () => {
   });
 
   afterEach(() => jest.resetAllMocks());
+
+  describe('onFailed', () => {
+    const failedJob = (
+      name: string,
+      attemptsMade: number,
+      attempts = 10,
+    ): Job<any> =>
+      ({
+        name,
+        attemptsMade,
+        opts: { attempts },
+        data: { customerId: 'customer-123', subscriptionCode: 'SUB_old' },
+      }) as Job<any>;
+
+    it('does nothing while retries remain', async () => {
+      mockConfigService.get.mockReturnValue('admin@example.com');
+
+      await processor.onFailed(
+        failedJob(JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION, 9),
+        new Error('timeout'),
+      );
+
+      expect(
+        mockEmailService.sendPaystackCancelFailedAlert,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('ignores failures of other jobs', async () => {
+      mockConfigService.get.mockReturnValue('admin@example.com');
+
+      await processor.onFailed(
+        failedJob(JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION, 10),
+        new Error('not found'),
+      );
+
+      expect(
+        mockEmailService.sendPaystackCancelFailedAlert,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('alerts the admin after the final attempt', async () => {
+      mockConfigService.get.mockReturnValue('admin@example.com');
+      prisma.customer.findUnique.mockResolvedValue({
+        email: 'customer@example.com',
+      });
+
+      await processor.onFailed(
+        failedJob(JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION, 10),
+        new Error('Paystack 503'),
+      );
+
+      expect(
+        mockEmailService.sendPaystackCancelFailedAlert,
+      ).toHaveBeenCalledWith({
+        to: 'admin@example.com',
+        customerId: 'customer-123',
+        customerEmail: 'customer@example.com',
+        subscriptionCode: 'SUB_old',
+        attempts: 10,
+        error: 'Paystack 503',
+      });
+    });
+
+    it('skips the alert when ADMIN_EMAIL is not set', async () => {
+      mockConfigService.get.mockReturnValue(undefined);
+
+      await processor.onFailed(
+        failedJob(JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION, 10),
+        new Error('Paystack 503'),
+      );
+
+      expect(
+        mockEmailService.sendPaystackCancelFailedAlert,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('does not throw when sending the alert fails', async () => {
+      mockConfigService.get.mockReturnValue('admin@example.com');
+      prisma.customer.findUnique.mockResolvedValue(null);
+      mockEmailService.sendPaystackCancelFailedAlert.mockRejectedValue(
+        new Error('queue down'),
+      );
+
+      await expect(
+        processor.onFailed(
+          failedJob(JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION, 10),
+          new Error('Paystack 503'),
+        ),
+      ).resolves.toBeUndefined();
+    });
+  });
 
   describe('cancel-paystack-subscription', () => {
     const job = makeJob(JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION, {

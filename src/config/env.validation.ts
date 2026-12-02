@@ -1,11 +1,13 @@
 import { plainToInstance } from 'class-transformer';
 import { DURATION_PATTERN } from '@/common/utils/duration.util';
 import {
+  IsEmail,
   IsIn,
   IsOptional,
   IsString,
   Matches,
   MinLength,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -56,6 +58,10 @@ class EnvironmentVariables {
   @IsString()
   @MinLength(1, { message: 'DATABASE_URL is required' })
   DATABASE_URL!: string;
+
+  @ValidateIf((env: EnvironmentVariables) => !!env.ADMIN_EMAIL)
+  @IsEmail({}, { message: 'ADMIN_EMAIL must be a valid email address' })
+  ADMIN_EMAIL?: string;
 }
 
 export function validateEnv(

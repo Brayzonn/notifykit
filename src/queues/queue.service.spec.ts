@@ -54,6 +54,7 @@ describe('QueueService payment tasks', () => {
     });
     expect(opts.jobId).toBe('cancel-SUB_old123');
     expect(opts.jobId).not.toContain(':');
-    expect(opts.attempts).toBe(5);
+    expect(opts.attempts).toBe(10);
+    expect(opts.backoff).toEqual({ type: 'exponential', delay: 60_000 });
   });
 });

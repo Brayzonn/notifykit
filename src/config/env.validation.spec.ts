@@ -46,3 +46,21 @@ describe('validateEnv JWT_EXPIRES_IN', () => {
     );
   });
 });
+
+describe('validateEnv ADMIN_EMAIL', () => {
+  it.each([undefined, ''])('accepts %p as not set', (value) => {
+    expect(() => validateEnv({ ...baseEnv, ADMIN_EMAIL: value })).not.toThrow();
+  });
+
+  it('accepts a valid email', () => {
+    expect(() =>
+      validateEnv({ ...baseEnv, ADMIN_EMAIL: 'ops@example.com' }),
+    ).not.toThrow();
+  });
+
+  it('rejects an invalid email', () => {
+    expect(() =>
+      validateEnv({ ...baseEnv, ADMIN_EMAIL: 'not-an-email' }),
+    ).toThrow('ADMIN_EMAIL must be a valid email address');
+  });
+});

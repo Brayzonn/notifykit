@@ -1,7 +1,9 @@
 import { Logger } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { ConfigService } from '@nestjs/config';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { PrismaService } from '@/prisma/prisma.service';
+import { EmailService } from '@/platform-email/email.service';
 import {
   PAYSTACK_LIVE_SUBSCRIPTION_STATUSES,
   PaystackPaymentProvider,
@@ -21,8 +23,53 @@ export class PaystackSubscriptionLinkProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly paystackProvider: PaystackPaymentProvider,
+    private readonly emailService: EmailService,
+    private readonly configService: ConfigService,
   ) {
     super();
+  }
+
+  @OnWorkerEvent('failed')
+  async onFailed(job: Job<PaymentTaskJobData> | undefined, error: Error) {
+    if (!job || job.name !== JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION) return;
+
+    const maxAttempts = job.opts.attempts ?? 1;
+    if (job.attemptsMade < maxAttempts) return;
+
+    const { customerId, subscriptionCode } =
+      job.data as PaystackSubscriptionCancelJobData;
+
+    this.logger.error(
+      `Gave up cancelling replaced Paystack subscription ${subscriptionCode} for customer ${customerId} after ${job.attemptsMade} attempts: ${error.message}`,
+    );
+
+    const alertEmail = this.configService.get<string>('ADMIN_EMAIL');
+    if (!alertEmail) {
+      this.logger.warn(
+        'ADMIN_EMAIL is not set; no alert sent for failed Paystack cancellation',
+      );
+      return;
+    }
+
+    try {
+      const customer = await this.prisma.customer.findUnique({
+        where: { id: customerId },
+        select: { email: true },
+      });
+
+      await this.emailService.sendPaystackCancelFailedAlert({
+        to: alertEmail,
+        customerId,
+        customerEmail: customer?.email ?? null,
+        subscriptionCode,
+        attempts: job.attemptsMade,
+        error: error.message,
+      });
+    } catch (err) {
+      this.logger.error(
+        `Failed to send Paystack cancel-failed alert for ${subscriptionCode}: ${getErrorMessage(err)}`,
+      );
+    }
   }
 
   async process(job: Job<PaymentTaskJobData>) {

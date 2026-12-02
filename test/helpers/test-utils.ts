@@ -255,6 +255,7 @@ export const createMockEmailService = (): MockedEmailService => {
     sendEmailChangeCancelled: resolved(),
     sendEmailChangeSuccess: resolved(),
     sendPaymentFailedEmail: resolved(),
+    sendPaystackCancelFailedAlert: resolved(),
     sendPlanDowngradedEmail: resolved(),
     sendDomainProviderAddedEmail: resolved(),
   } satisfies MockedEmailService;

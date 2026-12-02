@@ -143,7 +143,7 @@ export class QueueService {
         data,
         {
           jobId: `cancel-${data.subscriptionCode}`,
-          attempts: 5,
+          attempts: 10,
           backoff: { type: 'exponential', delay: 60_000 },
         },
       );
