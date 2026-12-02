@@ -53,6 +53,45 @@ export class BillingCronService {
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  async downgradeExpiredCancelledSubscriptions(): Promise<void> {
+    const now = new Date();
+
+    const expired = await this.prisma.customer.findMany({
+      where: {
+        plan: { not: CustomerPlan.FREE },
+        subscriptionStatus: SubscriptionStatus.CANCELLED,
+        OR: [
+          { subscriptionEndDate: { lt: now } },
+          { subscriptionEndDate: null, usageResetAt: { lt: now } },
+        ],
+      },
+      select: { id: true, email: true },
+    });
+
+    if (expired.length === 0) return;
+
+    this.logger.log(
+      `Downgrading ${expired.length} CANCELLED customer(s) past subscription end`,
+    );
+
+    for (const customer of expired) {
+      try {
+        await this.billingService.downgradeToFreePlan(
+          customer.id,
+          'SUBSCRIPTION_EXPIRED',
+        );
+        this.logger.warn(
+          `Downgraded ${customer.email} to FREE (cancelled subscription ended)`,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Failed to downgrade ${customer.email}: ${getErrorMessage(err)}`,
+        );
+      }
+    }
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
   async reconcileStaleActiveSubscriptions(): Promise<void> {
     const now = new Date();
 
