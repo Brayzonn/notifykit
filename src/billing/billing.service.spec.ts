@@ -964,6 +964,50 @@ describe('BillingService', () => {
     });
   });
 
+  describe('restoreActiveStatus', () => {
+    it('sets ACTIVE, clears pastDueSince and updates the period end', async () => {
+      const periodEnd = new Date('2027-01-01');
+      prisma.customer.update.mockResolvedValue({
+        userId: 'user-1',
+        apiKeyHash: 'hash_abc',
+      });
+
+      await service.restoreActiveStatus('customer-1', periodEnd);
+
+      expect(prisma.customer.update).toHaveBeenCalledWith({
+        where: { id: 'customer-1' },
+        data: {
+          subscriptionStatus: SubscriptionStatus.ACTIVE,
+          pastDueSince: null,
+          nextBillingDate: periodEnd,
+          subscriptionEndDate: periodEnd,
+        },
+        select: { userId: true, apiKeyHash: true },
+      });
+      expect(redis.del).toHaveBeenCalledWith('user:user-1');
+      expect(redis.del).toHaveBeenCalledWith('apikey:hash_abc');
+    });
+
+    it('leaves the billing dates alone when the period end is missing', async () => {
+      prisma.customer.update.mockResolvedValue({
+        userId: 'user-1',
+        apiKeyHash: null,
+      });
+
+      await service.restoreActiveStatus('customer-1', null);
+
+      expect(prisma.customer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            subscriptionStatus: SubscriptionStatus.ACTIVE,
+            pastDueSince: null,
+          },
+        }),
+      );
+      expect(redis.del).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('resolveProviderCycle', () => {
     it.each(['past_due', 'attention'])(
       'returns PAST_DUE when the provider status is %s',

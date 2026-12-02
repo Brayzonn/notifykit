@@ -2,7 +2,11 @@ import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { validateEvent } from '@polar-sh/sdk/webhooks';
 import { BillingService } from '@/billing/billing.service';
-import { CustomerPlan, PaymentProvider } from '@/generated/prisma/client';
+import {
+  CustomerPlan,
+  PaymentProvider,
+  SubscriptionStatus,
+} from '@/generated/prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { PaymentWebhookEventService } from '../payment-webhook-event.service';
 import { getErrorMessage } from '@/common/utils/error.util';
@@ -159,12 +163,38 @@ export class PolarWebhookHandler {
       return;
     }
 
-    await this.billingService.handleRenewalCharge(
-      customer.id,
-      subscription.currentPeriodEnd,
-    );
+    const currentPeriodEnd = customer.nextBillingDate ?? customer.usageResetAt;
+    const periodAdvanced =
+      !!subscription.currentPeriodEnd &&
+      subscription.currentPeriodEnd > currentPeriodEnd;
 
-    this.logger.log(`Polar renewal applied for customer ${customer.email}`);
+    if (periodAdvanced) {
+      await this.billingService.handleRenewalCharge(
+        customer.id,
+        subscription.currentPeriodEnd,
+      );
+      this.logger.log(`Polar renewal applied for customer ${customer.email}`);
+    }
+
+    const needsReactivation =
+      customer.subscriptionStatus === SubscriptionStatus.CANCELLED ||
+      customer.subscriptionStatus === SubscriptionStatus.PAST_DUE;
+
+    if (needsReactivation) {
+      await this.billingService.restoreActiveStatus(
+        customer.id,
+        subscription.currentPeriodEnd,
+      );
+      this.logger.log(
+        `Polar subscription reactivated for customer ${customer.email} (was ${customer.subscriptionStatus})`,
+      );
+    }
+
+    if (!periodAdvanced && !needsReactivation) {
+      this.logger.log(
+        `subscription.updated: no billing change for customer ${customer.email}`,
+      );
+    }
   }
 
   private async handleSubscriptionCanceled(subscription: PolarSubscription) {

@@ -388,6 +388,27 @@ export class BillingService {
     await this.invalidateApiKeyCache(apiKeyHash);
   }
 
+  async restoreActiveStatus(
+    customerId: string,
+    periodEnd: Date | null,
+  ): Promise<void> {
+    const customer = await this.prisma.customer.update({
+      where: { id: customerId },
+      data: {
+        subscriptionStatus: SubscriptionStatus.ACTIVE,
+        pastDueSince: null,
+        ...(periodEnd && {
+          nextBillingDate: periodEnd,
+          subscriptionEndDate: periodEnd,
+        }),
+      },
+      select: { userId: true, apiKeyHash: true },
+    });
+
+    await this.redis.del(`user:${customer.userId}`);
+    await this.invalidateApiKeyCache(customer.apiKeyHash ?? undefined);
+  }
+
   async handleSubscriptionExpired(subscriptionId: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { providerSubscriptionId: subscriptionId },
