@@ -23,7 +23,8 @@
     "prisma:migrate:prod": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "prisma:reset": "prisma migrate reset && prisma generate",
-    "prisma:seed": "prisma db seed"
+    "prisma:seed": "prisma db seed",
+    "audit:paystack": "ts-node scripts/audit-paystack-subscriptions.ts"
   },
   "dependencies": {
     "@nestjs/axios": "^4.0.1",

@@ -11,6 +11,7 @@ export const JOB_NAMES = {
   SEND_WEBHOOK: 'send-webhook',
   FAILED_JOB: 'failed-job',
   LINK_PAYSTACK_SUBSCRIPTION: 'link-paystack-subscription',
+  CANCEL_PAYSTACK_SUBSCRIPTION: 'cancel-paystack-subscription',
   SEND_PLATFORM_EMAIL: 'send-platform-email',
 } as const;
 

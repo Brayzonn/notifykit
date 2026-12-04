@@ -17,6 +17,7 @@ type MockedBillingService = {
   downgradeToFreePlan: jest.Mock;
   resolveProviderCycle: jest.Mock;
   handleRenewalCharge: jest.Mock;
+  markPastDue: jest.Mock;
 };
 
 const newCycleDates = () => {
@@ -44,6 +45,7 @@ describe('QuotaGuard', () => {
     downgradeToFreePlan: jest.fn(() => Promise.resolve(newCycleDates())),
     resolveProviderCycle: jest.fn(() => Promise.resolve({ action: 'UNKNOWN' })),
     handleRenewalCharge: jest.fn(() => Promise.resolve(newCycleDates())),
+    markPastDue: jest.fn(() => Promise.resolve()),
   };
 
   const createMockExecutionContext = (request: any): ExecutionContext => {
@@ -373,6 +375,28 @@ describe('QuotaGuard', () => {
       );
       expect(customer.plan).toBe(CustomerPlan.FREE);
       expect(customer.monthlyLimit).toBe(100);
+    });
+
+    it('marks past due and keeps the plan when the provider reports a failed payment', async () => {
+      authService.resolveProviderCycle.mockResolvedValueOnce({
+        action: 'PAST_DUE',
+      });
+      const customer = paidStaleCustomer();
+      const context = createMockExecutionContext({ customer });
+
+      await guard.canActivate(context);
+
+      expect(authService.markPastDue).toHaveBeenCalledWith(
+        customer.id,
+        'hash_abc',
+      );
+      expect(authService.resetMonthlyUsage).toHaveBeenCalledWith(
+        customer.id,
+        'hash_abc',
+      );
+      expect(authService.downgradeToFreePlan).not.toHaveBeenCalled();
+      expect(customer.plan).not.toBe(CustomerPlan.FREE);
+      expect(customer.subscriptionStatus).toBe(SubscriptionStatus.PAST_DUE);
     });
 
     it('keeps the customer active without downgrading when provider is active but has no period end (ACTIVE)', async () => {

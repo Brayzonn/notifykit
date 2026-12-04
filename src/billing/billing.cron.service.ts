@@ -24,7 +24,7 @@ export class BillingCronService {
     const stale = await this.prisma.customer.findMany({
       where: {
         subscriptionStatus: SubscriptionStatus.PAST_DUE,
-        lastPaymentDate: { lt: cutoff },
+        pastDueSince: { lt: cutoff },
       },
       select: { id: true, email: true },
     });
@@ -47,6 +47,45 @@ export class BillingCronService {
       } catch (err) {
         this.logger.error(
           `Failed to downgrade ${customer.email}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  async downgradeExpiredCancelledSubscriptions(): Promise<void> {
+    const now = new Date();
+
+    const expired = await this.prisma.customer.findMany({
+      where: {
+        plan: { not: CustomerPlan.FREE },
+        subscriptionStatus: SubscriptionStatus.CANCELLED,
+        OR: [
+          { subscriptionEndDate: { lt: now } },
+          { subscriptionEndDate: null, usageResetAt: { lt: now } },
+        ],
+      },
+      select: { id: true, email: true },
+    });
+
+    if (expired.length === 0) return;
+
+    this.logger.log(
+      `Downgrading ${expired.length} CANCELLED customer(s) past subscription end`,
+    );
+
+    for (const customer of expired) {
+      try {
+        await this.billingService.downgradeToFreePlan(
+          customer.id,
+          'SUBSCRIPTION_EXPIRED',
+        );
+        this.logger.warn(
+          `Downgraded ${customer.email} to FREE (cancelled subscription ended)`,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Failed to downgrade ${customer.email}: ${getErrorMessage(err)}`,
         );
       }
     }
@@ -92,6 +131,14 @@ export class BillingCronService {
           );
           this.logger.log(
             `Reconcile: advanced billing window for ${customer.email} to ${cycle.periodEnd.toISOString()}`,
+          );
+          continue;
+        }
+
+        if (cycle.action === 'PAST_DUE') {
+          await this.billingService.markPastDue(customer.id);
+          this.logger.warn(
+            `Reconcile: marked ${customer.email} PAST_DUE (provider reports failed payment)`,
           );
           continue;
         }

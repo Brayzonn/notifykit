@@ -37,7 +37,17 @@ export interface PaystackSubscriptionLinkJobData {
   customerCode: string;
   customerNumericId?: number;
   plan: 'INDIE' | 'STARTUP';
+  chargeReference?: string;
 }
+
+export interface PaystackSubscriptionCancelJobData {
+  customerId: string;
+  subscriptionCode: string;
+}
+
+export type PaymentTaskJobData =
+  | PaystackSubscriptionLinkJobData
+  | PaystackSubscriptionCancelJobData;
 
 @Injectable()
 export class QueueService {
@@ -51,7 +61,7 @@ export class QueueService {
     @InjectQueue(QUEUE_NAMES.FAILED)
     private failedQueue: Queue<any>,
     @InjectQueue(QUEUE_NAMES.PAYMENT_TASKS)
-    private paymentQueue: Queue<PaystackSubscriptionLinkJobData>,
+    private paymentQueue: Queue<PaymentTaskJobData>,
     @InjectQueue(QUEUE_NAMES.PLATFORM_EMAIL)
     private platformEmailQueue: Queue<PlatformEmailJobData>,
     private readonly prisma: PrismaService,
@@ -99,9 +109,9 @@ export class QueueService {
         JOB_NAMES.LINK_PAYSTACK_SUBSCRIPTION,
         data,
         {
-          jobId: `link:${data.customerId}`,
+          jobId: this.buildLinkJobId(data),
           delay: delayMs,
-          attempts: 3,
+          attempts: 5,
           backoff: { type: 'exponential', delay: 30_000 },
         },
       );
@@ -112,6 +122,38 @@ export class QueueService {
     } catch (error) {
       this.logger.error(
         `Failed to schedule subscription link: ${getErrorMessage(error)}`,
+      );
+      throw error;
+    }
+  }
+
+  private buildLinkJobId(data: PaystackSubscriptionLinkJobData): string {
+    const suffix = data.chargeReference
+      ? `-${data.chargeReference.replace(/:/g, '-')}`
+      : '';
+    return `link-${data.customerId}${suffix}`;
+  }
+
+  async schedulePaystackSubscriptionCancel(
+    data: PaystackSubscriptionCancelJobData,
+  ) {
+    try {
+      const job = await this.paymentQueue.add(
+        JOB_NAMES.CANCEL_PAYSTACK_SUBSCRIPTION,
+        data,
+        {
+          jobId: `cancel-${data.subscriptionCode}`,
+          attempts: 10,
+          backoff: { type: 'exponential', delay: 60_000 },
+        },
+      );
+      this.logger.log(
+        `Scheduled cancellation of replaced Paystack subscription ${data.subscriptionCode} for customer ${data.customerId}`,
+      );
+      return job;
+    } catch (error) {
+      this.logger.error(
+        `Failed to schedule subscription cancel: ${getErrorMessage(error)}`,
       );
       throw error;
     }

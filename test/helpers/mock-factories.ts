@@ -70,6 +70,7 @@ export const createMockCustomer = (
     providerCustomerId: null,
     providerSubscriptionId: null,
     nextBillingDate: null,
+    pastDueSince: null,
     lastPaymentDate: null,
     subscriptionEndDate: null,
     paymentMetadata: null,

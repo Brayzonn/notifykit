@@ -7,6 +7,7 @@ import {
   EmailChangeVerificationData,
   OtpEmailData,
   PaymentFailedEmailData,
+  PaystackCancelFailedAlertData,
   PlanDowngradedEmailData,
   WelcomeEmailData,
 } from '@/platform-email/interfaces/email.interface';
@@ -21,6 +22,7 @@ import { paymentFailedEmailTemplate } from './templates/payment-failed.template'
 import { planDowngradedEmailTemplate } from './templates/downgrade.template';
 import { resetPasswordEmailTemplate } from './templates/reset-password.template';
 import { domainProviderAddedTemplate } from '@/platform-email/templates/domain-provider-added.template';
+import { paystackCancelFailedAlertTemplate } from './templates/paystack-cancel-failed.template';
 import { QueueService } from '@/queues/queue.service';
 
 @Injectable()
@@ -147,6 +149,20 @@ export class EmailService {
       'payment-failed',
     );
     this.logger.log(`Payment failed email queued for ${data.email}`);
+  }
+
+  async sendPaystackCancelFailedAlert(
+    data: PaystackCancelFailedAlertData,
+  ): Promise<void> {
+    await this.enqueue(
+      data.to,
+      `[NotifyKit alert] Paystack subscription ${data.subscriptionCode} not cancelled`,
+      paystackCancelFailedAlertTemplate(data),
+      'paystack-cancel-failed-alert',
+    );
+    this.logger.log(
+      `Paystack cancel-failed alert queued for ${data.subscriptionCode}`,
+    );
   }
 
   async sendPlanDowngradedEmail(data: PlanDowngradedEmailData): Promise<void> {

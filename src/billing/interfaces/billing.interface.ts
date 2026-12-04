@@ -13,6 +13,7 @@ export interface CheckoutSessionRequest {
   currentPlan: CustomerPlan;
   currency: Currency;
   providerSubscriptionId?: string | null;
+  replacesSubscriptionCode?: string | null;
 }
 
 export interface SubscriptionActivatedEvent {
@@ -60,5 +61,6 @@ export interface Invoice {
 export type ProviderCycleResolution =
   | { action: 'RENEWED'; periodEnd: Date }
   | { action: 'ACTIVE' }
+  | { action: 'PAST_DUE' }
   | { action: 'LAPSED' }
   | { action: 'UNKNOWN' };

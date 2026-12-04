@@ -26,6 +26,8 @@ import { getErrorMessage } from '@/common/utils/error.util';
 import { addMonths } from '@/common/utils/date.util';
 import { EmailService } from '@/platform-email/email.service';
 
+const PROVIDER_PAST_DUE_STATUSES = ['past_due', 'attention'];
+
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
@@ -101,6 +103,10 @@ export class BillingService {
         customer.subscriptionStatus === SubscriptionStatus.ACTIVE
           ? customer.providerSubscriptionId
           : null,
+      replacesSubscriptionCode: this.getReplaceableSubscriptionCode(
+        customer,
+        currency,
+      ),
     });
 
     return {
@@ -126,17 +132,41 @@ export class BillingService {
       throw new BadRequestException('No active subscription to cancel');
     }
 
-    if (!customer.providerSubscriptionId) {
-      throw new BadRequestException('No subscription found');
+    if (customer.subscriptionStatus === SubscriptionStatus.CANCELLED) {
+      throw new BadRequestException('Subscription is already cancelled');
     }
 
     if (!customer.paymentProvider) {
       throw new BadRequestException('No payment provider found');
     }
 
-    await this.paymentService.cancelSubscription(
-      customer.providerSubscriptionId,
-    );
+    const liveCodes = customer.providerCustomerId
+      ? await this.paymentService.findLiveSubscriptionCodes(
+          customer.paymentProvider,
+          customer.providerCustomerId,
+        )
+      : null;
+
+    if (liveCodes === null) {
+      if (!customer.providerSubscriptionId) {
+        throw new BadRequestException('No subscription found');
+      }
+      await this.paymentService.cancelSubscription(
+        customer.providerSubscriptionId,
+      );
+    } else {
+      for (const code of liveCodes) {
+        await this.paymentService.cancelProviderSubscription(
+          customer.paymentProvider,
+          code,
+        );
+      }
+      if (liveCodes.length === 0) {
+        this.logger.warn(
+          `No live ${customer.paymentProvider} subscription found for customer ${customer.id}; marking cancelled locally`,
+        );
+      }
+    }
 
     const updatedCustomer = await this.prisma.customer.update({
       where: { id: customer.id },
@@ -145,7 +175,8 @@ export class BillingService {
         previousPlan: customer.plan,
         downgradedAt: new Date(),
         nextBillingDate: null,
-        subscriptionEndDate: customer.nextBillingDate,
+        subscriptionEndDate:
+          customer.nextBillingDate ?? customer.subscriptionEndDate,
       },
     });
 
@@ -237,6 +268,7 @@ export class BillingService {
         }),
         nextBillingDate: subscriptionData.nextBillingDate,
         lastPaymentDate: now,
+        pastDueSince: null,
       },
     });
 
@@ -270,6 +302,7 @@ export class BillingService {
         usageResetAt: effectiveNext,
         billingCycleStartAt: now,
         usageCount: 0,
+        pastDueSince: null,
       },
     });
 
@@ -294,6 +327,10 @@ export class BillingService {
       );
 
       if (!sub) return { action: 'UNKNOWN' };
+
+      if (PROVIDER_PAST_DUE_STATUSES.includes(sub.status)) {
+        return { action: 'PAST_DUE' };
+      }
 
       if (!sub.isActive) return { action: 'LAPSED' };
 
@@ -336,6 +373,42 @@ export class BillingService {
     this.logger.log(`Subscription ${subscriptionId} marked as cancelled`);
   }
 
+  async markPastDue(customerId: string, apiKeyHash?: string): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.customer.update({
+        where: { id: customerId },
+        data: { subscriptionStatus: SubscriptionStatus.PAST_DUE },
+      }),
+      this.prisma.customer.updateMany({
+        where: { id: customerId, pastDueSince: null },
+        data: { pastDueSince: new Date() },
+      }),
+    ]);
+
+    await this.invalidateApiKeyCache(apiKeyHash);
+  }
+
+  async restoreActiveStatus(
+    customerId: string,
+    periodEnd: Date | null,
+  ): Promise<void> {
+    const customer = await this.prisma.customer.update({
+      where: { id: customerId },
+      data: {
+        subscriptionStatus: SubscriptionStatus.ACTIVE,
+        pastDueSince: null,
+        ...(periodEnd && {
+          nextBillingDate: periodEnd,
+          subscriptionEndDate: periodEnd,
+        }),
+      },
+      select: { userId: true, apiKeyHash: true },
+    });
+
+    await this.redis.del(`user:${customer.userId}`);
+    await this.invalidateApiKeyCache(customer.apiKeyHash ?? undefined);
+  }
+
   async handleSubscriptionExpired(subscriptionId: string) {
     const customer = await this.prisma.customer.findUnique({
       where: { providerSubscriptionId: subscriptionId },
@@ -361,12 +434,37 @@ export class BillingService {
         previousPlan: customer.plan,
         downgradedAt: now,
         subscriptionStatus: SubscriptionStatus.EXPIRED,
+        pastDueSince: null,
       },
     });
 
     this.logger.warn(
       `Customer ${customer.email} downgraded to FREE due to expired subscription`,
     );
+  }
+
+  private getReplaceableSubscriptionCode(
+    customer: {
+      paymentProvider: PaymentProvider | null;
+      subscriptionStatus: SubscriptionStatus | null;
+      providerSubscriptionId: string | null;
+    },
+    currency: Currency,
+  ): string | null {
+    const isLiveSubscription =
+      customer.subscriptionStatus === SubscriptionStatus.ACTIVE ||
+      customer.subscriptionStatus === SubscriptionStatus.PAST_DUE;
+
+    if (
+      this.getProviderForCurrency(currency) === PaymentProvider.PAYSTACK &&
+      customer.paymentProvider === PaymentProvider.PAYSTACK &&
+      isLiveSubscription &&
+      customer.providerSubscriptionId
+    ) {
+      return customer.providerSubscriptionId;
+    }
+
+    return null;
   }
 
   private getProviderForCurrency(currency: Currency): PaymentProvider {
@@ -419,6 +517,7 @@ export class BillingService {
         previousPlan: originalPlan,
         downgradedAt: now,
         subscriptionStatus: SubscriptionStatus.EXPIRED,
+        pastDueSince: null,
       },
     });
 

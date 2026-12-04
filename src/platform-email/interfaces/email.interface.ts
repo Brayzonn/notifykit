@@ -61,6 +61,15 @@ export interface PlanDowngradedEmailData {
   resetDate: Date;
 }
 
+export interface PaystackCancelFailedAlertData {
+  to: string;
+  customerId: string;
+  customerEmail: string | null;
+  subscriptionCode: string;
+  attempts: number;
+  error: string;
+}
+
 export interface DomainProviderAddedEmailData {
   email: string;
   name: string;

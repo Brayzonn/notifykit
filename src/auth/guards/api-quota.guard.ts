@@ -111,6 +111,20 @@ export class QuotaGuard implements CanActivate {
         return;
       }
 
+      if (cycle.action === 'PAST_DUE') {
+        await this.billingService.markPastDue(customer.id, hash);
+        customer.subscriptionStatus = SubscriptionStatus.PAST_DUE;
+        const dates = await this.billingService.resetMonthlyUsage(
+          customer.id,
+          hash,
+        );
+        this.syncCustomerInMemory(customer, dates);
+        this.logger.warn(
+          `Customer ${customer.email} past due; keeping ${customer.plan} during grace period`,
+        );
+        return;
+      }
+
       if (cycle.action === 'LAPSED') {
         const dates = await this.billingService.downgradeToFreePlan(
           customer.id,

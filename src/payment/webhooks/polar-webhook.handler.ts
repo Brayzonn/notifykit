@@ -163,12 +163,38 @@ export class PolarWebhookHandler {
       return;
     }
 
-    await this.billingService.handleRenewalCharge(
-      customer.id,
-      subscription.currentPeriodEnd,
-    );
+    const currentPeriodEnd = customer.nextBillingDate ?? customer.usageResetAt;
+    const periodAdvanced =
+      !!subscription.currentPeriodEnd &&
+      subscription.currentPeriodEnd > currentPeriodEnd;
 
-    this.logger.log(`Polar renewal applied for customer ${customer.email}`);
+    if (periodAdvanced) {
+      await this.billingService.handleRenewalCharge(
+        customer.id,
+        subscription.currentPeriodEnd,
+      );
+      this.logger.log(`Polar renewal applied for customer ${customer.email}`);
+    }
+
+    const needsReactivation =
+      customer.subscriptionStatus === SubscriptionStatus.CANCELLED ||
+      customer.subscriptionStatus === SubscriptionStatus.PAST_DUE;
+
+    if (needsReactivation) {
+      await this.billingService.restoreActiveStatus(
+        customer.id,
+        subscription.currentPeriodEnd,
+      );
+      this.logger.log(
+        `Polar subscription reactivated for customer ${customer.email} (was ${customer.subscriptionStatus})`,
+      );
+    }
+
+    if (!periodAdvanced && !needsReactivation) {
+      this.logger.log(
+        `subscription.updated: no billing change for customer ${customer.email}`,
+      );
+    }
   }
 
   private async handleSubscriptionCanceled(subscription: PolarSubscription) {
@@ -193,10 +219,7 @@ export class PolarWebhookHandler {
       return;
     }
 
-    await this.prisma.customer.update({
-      where: { id: customer.id },
-      data: { subscriptionStatus: SubscriptionStatus.PAST_DUE },
-    });
+    await this.billingService.markPastDue(customer.id);
 
     this.logger.warn(`Polar subscription past_due: customer ${customer.email}`);
   }
